@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="robots" content="noindex, nofollow">
+<title>Internal Credit Tool</title>
+<style>
+  body { font-family: -apple-system, "Microsoft YaHei", sans-serif; max-width: 480px; margin: 60px auto; padding: 0 20px; color: #222; }
+  h1 { font-size: 20px; margin-bottom: 24px; display: inline-block; }
+  .topBar { display: flex; justify-content: space-between; align-items: center; }
+  #langToggle { padding: 6px 12px; border: 1px solid #ccc; border-radius: 6px; background: #fff; cursor: pointer; font-size: 13px; }
+  label { display: block; margin-top: 16px; font-size: 14px; font-weight: 600; }
+  input, select { width: 100%; padding: 10px; margin-top: 6px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
+  button[type="submit"], #unlockBtn { margin-top: 24px; width: 100%; padding: 12px; background: #111; color: #fff; border: none; border-radius: 6px; font-size: 15px; cursor: pointer; }
+  button:disabled { background: #999; cursor: not-allowed; }
+  #result { margin-top: 20px; padding: 12px; border-radius: 6px; font-size: 14px; white-space: pre-wrap; display: none; }
+  #result.success { background: #e6f4ea; color: #1e7e34; display: block; }
+  #result.error { background: #fdecea; color: #c0392b; display: block; }
+  #lockResult.error { margin-top: 12px; padding: 10px; border-radius: 6px; background: #fdecea; color: #c0392b; font-size: 14px; display: block; }
+  .error { margin-top: 6px; color: #c0392b; font-size: 13px; }
+</style>
+</head>
+<body>
+  <div class="topBar">
+    <h1 data-i18n="title"></h1>
+    <button type="button" id="langToggle">中文</button>
+  </div>
+
+  <div id="lockScreen">
+    <label data-i18n="enterPasswordLabel"></label>
+    <input type="password" id="gatePassword" required autocomplete="current-password">
+    <button type="button" id="unlockBtn" data-i18n="enterBtn"></button>
+    <div id="lockResult"></div>
+  </div>
+
+  <div id="appScreen" style="display:none;">
+    <form id="creditForm">
+      <label data-i18n="envLabel"></label>
+      <select id="envSelect">
+        <option value="test" data-i18n="envTest"></option>
+        <option value="prod" data-i18n="envProd"></option>
+      </select>
+
+      <label data-i18n="operatorLabel"></label>
+      <input type="text" id="coachName" required>
+
+      <label data-i18n="emailLabel"></label>
+      <input type="email" id="studentEmail" required>
+
+      <label data-i18n="emailConfirmLabel"></label>
+      <input type="email" id="studentEmailConfirm" required>
+      <div id="emailMismatch" class="error" style="display:none;" data-i18n="emailMismatch"></div>
+
+      <label data-i18n="amountLabel"></label>
+      <input type="number" id="creditAmount" min="1" step="1" required>
+
+      <button type="submit" id="submitBtn" data-i18n="submitBtn"></button>
+    </form>
+    <div id="result"></div>
+  </div>
+
+<script>
+  const FUNCTION_URLS = {
+    test: "https://nellmdhlynbwysppovgy.supabase.co/functions/v1/add-credit",
+    prod: "https://nellmdhlynbwysppovgy.supabase.co/functions/v1/add-credit-prod",
+  };
+
+  const I18N = {
+    en: {
+      title: "Internal Credit Tool",
+      enterPasswordLabel: "Enter internal access password",
+      enterBtn: "Enter",
+      verifyingBtn: "Verifying...",
+      wrongPassword: "Wrong password",
+      verifyFailedPrefix: "Verification failed: ",
+      envLabel: "Environment",
+      envTest: "Test",
+      envProd: "Production",
+      operatorLabel: "Operator name",
+      emailLabel: "Customer email",
+      emailConfirmLabel: "Confirm customer email",
+      emailMismatch: "Emails do not match",
+      amountLabel: "Credit amount",
+      submitBtn: "Submit",
+      submittingBtn: "Submitting...",
+      prodConfirm: (email, amount) => `About to add ${amount} credit to ${email} in PRODUCTION. Continue?`,
+      successResult: (email, before, after) => `Success! ${email} free_credit: ${before} -> ${after}`,
+      successAlert: (email, before, after) => `Submitted successfully\n${email}: ${before} -> ${after}`,
+      failedPrefix: "Failed: ",
+      unknownError: "Unknown error",
+      requestFailedPrefix: "Request failed: ",
+    },
+    zh: {
+      title: "内部加 Credit 工具",
+      enterPasswordLabel: "请输入内部口令",
+      enterBtn: "进入",
+      verifyingBtn: "验证中...",
+      wrongPassword: "口令错误",
+      verifyFailedPrefix: "验证失败：",
+      envLabel: "环境",
+      envTest: "测试环境",
+      envProd: "生产环境",
+      operatorLabel: "本次添加操作负责人员",
+      emailLabel: "客户邮箱",
+      emailConfirmLabel: "再次输入客户邮箱确认",
+      emailMismatch: "两次输入的邮箱不一致",
+      amountLabel: "增加 Credit 数量",
+      submitBtn: "提交",
+      submittingBtn: "提交中...",
+      prodConfirm: (email, amount) => `⚠️ 即将在【生产环境】给 ${email} 增加 ${amount} credit，确认要继续吗？`,
+      successResult: (email, before, after) => `成功！${email} 的 free_credit: ${before} → ${after}`,
+      successAlert: (email, before, after) => `提交成功\n${email}: ${before} → ${after}`,
+      failedPrefix: "失败：",
+      unknownError: "未知错误",
+      requestFailedPrefix: "请求失败：",
+    },
+  };
+
+  let lang = "en";
+  const langToggle = document.getElementById("langToggle");
+
+  function applyLang() {
+    document.documentElement.lang = lang;
+    document.title = I18N[lang].title;
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = I18N[lang][el.dataset.i18n];
+    });
+    langToggle.textContent = lang === "en" ? "中文" : "English";
+  }
+
+  langToggle.addEventListener("click", () => {
+    lang = lang === "en" ? "zh" : "en";
+    applyLang();
+  });
+
+  applyLang();
+
+  let accessPassword = "";
+
+  const lockScreen = document.getElementById("lockScreen");
+  const appScreen = document.getElementById("appScreen");
+  const gatePassword = document.getElementById("gatePassword");
+  const unlockBtn = document.getElementById("unlockBtn");
+  const lockResult = document.getElementById("lockResult");
+
+  unlockBtn.addEventListener("click", async () => {
+    const candidate = gatePassword.value;
+    lockResult.style.display = "none";
+    unlockBtn.disabled = true;
+    unlockBtn.textContent = I18N[lang].verifyingBtn;
+
+    try {
+      const res = await fetch(FUNCTION_URLS.test, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "verify", access_password: candidate }),
+      });
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        accessPassword = candidate;
+        lockScreen.style.display = "none";
+        appScreen.style.display = "block";
+      } else {
+        lockResult.className = "error";
+        lockResult.textContent = I18N[lang].wrongPassword;
+      }
+    } catch (err) {
+      lockResult.className = "error";
+      lockResult.textContent = I18N[lang].verifyFailedPrefix + err.message;
+    } finally {
+      unlockBtn.disabled = false;
+      unlockBtn.textContent = I18N[lang].enterBtn;
+    }
+  });
+
+  const form = document.getElementById("creditForm");
+  const resultEl = document.getElementById("result");
+  const submitBtn = document.getElementById("submitBtn");
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    resultEl.style.display = "none";
+
+    const env = document.getElementById("envSelect").value;
+    const coachName = document.getElementById("coachName").value.trim();
+    const studentEmail = document.getElementById("studentEmail").value.trim();
+    const studentEmailConfirm = document.getElementById("studentEmailConfirm").value.trim();
+    const creditAmount = Number(document.getElementById("creditAmount").value);
+    const emailMismatchEl = document.getElementById("emailMismatch");
+
+    if (studentEmail !== studentEmailConfirm) {
+      emailMismatchEl.style.display = "block";
+      return;
+    }
+    emailMismatchEl.style.display = "none";
+
+    if (env === "prod") {
+      const confirmed = confirm(I18N[lang].prodConfirm(studentEmail, creditAmount));
+      if (!confirmed) return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = I18N[lang].submittingBtn;
+
+    const payload = {
+      access_password: accessPassword,
+      coach_name: coachName,
+      student_email: studentEmail,
+      credit_amount: creditAmount,
+    };
+
+    try {
+      const res = await fetch(FUNCTION_URLS[env], {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        resultEl.className = "success";
+        resultEl.textContent = I18N[lang].successResult(data.student_email, data.before_amount, data.after_amount);
+        alert(I18N[lang].successAlert(data.student_email, data.before_amount, data.after_amount));
+        form.reset();
+      } else {
+        resultEl.className = "error";
+        resultEl.textContent = I18N[lang].failedPrefix + (data.error || I18N[lang].unknownError);
+      }
+    } catch (err) {
+      resultEl.className = "error";
+      resultEl.textContent = I18N[lang].requestFailedPrefix + err.message;
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = I18N[lang].submitBtn;
+    }
+  });
+</script>
+</body>
+</html>
