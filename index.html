@@ -18,9 +18,27 @@
   #result.error { background: #fdecea; color: #c0392b; display: block; }
   #lockResult.error { margin-top: 12px; padding: 10px; border-radius: 6px; background: #fdecea; color: #c0392b; font-size: 14px; display: block; }
   .error { margin-top: 6px; color: #c0392b; font-size: 13px; }
+  #modalOverlay { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: none; align-items: center; justify-content: center; z-index: 1000; }
+  #modalOverlay.show { display: flex; }
+  #modalBox { background: #fff; border-radius: 8px; padding: 20px; max-width: 360px; width: 90%; box-shadow: 0 8px 24px rgba(0,0,0,0.2); }
+  #modalMessage { font-size: 14px; white-space: pre-wrap; color: #222; }
+  #modalButtons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  #modalButtons button { padding: 8px 16px; border-radius: 6px; border: none; font-size: 14px; cursor: pointer; }
+  #modalOkBtn { background: #111; color: #fff; }
+  #modalCancelBtn { background: #eee; color: #222; }
 </style>
 </head>
 <body>
+  <div id="modalOverlay">
+    <div id="modalBox">
+      <div id="modalMessage"></div>
+      <div id="modalButtons">
+        <button type="button" id="modalCancelBtn" style="display:none;"></button>
+        <button type="button" id="modalOkBtn"></button>
+      </div>
+    </div>
+  </div>
+
   <div class="topBar">
     <h1 data-i18n="title"></h1>
     <button type="button" id="langToggle">中文</button>
@@ -89,6 +107,8 @@
       failedPrefix: "Failed: ",
       unknownError: "Unknown error",
       requestFailedPrefix: "Request failed: ",
+      ok: "OK",
+      cancel: "Cancel",
     },
     zh: {
       title: "内部加 Credit 工具",
@@ -113,6 +133,8 @@
       failedPrefix: "失败：",
       unknownError: "未知错误",
       requestFailedPrefix: "请求失败：",
+      ok: "确定",
+      cancel: "取消",
     },
   };
 
@@ -134,6 +156,41 @@
   });
 
   applyLang();
+
+  const modalOverlay = document.getElementById("modalOverlay");
+  const modalMessage = document.getElementById("modalMessage");
+  const modalOkBtn = document.getElementById("modalOkBtn");
+  const modalCancelBtn = document.getElementById("modalCancelBtn");
+
+  function showModal(message, { withCancel } = { withCancel: false }) {
+    return new Promise((resolve) => {
+      modalMessage.textContent = message;
+      modalOkBtn.textContent = I18N[lang].ok;
+      modalCancelBtn.textContent = I18N[lang].cancel;
+      modalCancelBtn.style.display = withCancel ? "inline-block" : "none";
+      modalOverlay.classList.add("show");
+
+      function cleanup(result) {
+        modalOverlay.classList.remove("show");
+        modalOkBtn.removeEventListener("click", onOk);
+        modalCancelBtn.removeEventListener("click", onCancel);
+        resolve(result);
+      }
+      function onOk() { cleanup(true); }
+      function onCancel() { cleanup(false); }
+
+      modalOkBtn.addEventListener("click", onOk);
+      modalCancelBtn.addEventListener("click", onCancel);
+    });
+  }
+
+  function showAlert(message) {
+    return showModal(message, { withCancel: false });
+  }
+
+  function showConfirm(message) {
+    return showModal(message, { withCancel: true });
+  }
 
   let accessPassword = "";
 
@@ -196,7 +253,7 @@
     emailMismatchEl.style.display = "none";
 
     if (env === "prod") {
-      const confirmed = confirm(I18N[lang].prodConfirm(studentEmail, creditAmount));
+      const confirmed = await showConfirm(I18N[lang].prodConfirm(studentEmail, creditAmount));
       if (!confirmed) return;
     }
 
@@ -221,7 +278,7 @@
       if (res.ok && data.success) {
         resultEl.className = "success";
         resultEl.textContent = I18N[lang].successResult(data.student_email, data.before_amount, data.after_amount);
-        alert(I18N[lang].successAlert(data.student_email, data.before_amount, data.after_amount));
+        await showAlert(I18N[lang].successAlert(data.student_email, data.before_amount, data.after_amount));
         form.reset();
       } else {
         resultEl.className = "error";
